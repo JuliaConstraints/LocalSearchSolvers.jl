@@ -9,6 +9,8 @@ Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 LocalSearchSolvers = "2b10edaa-728d-4283-ac71-07e312d6ccf3"
 
 [sources]
+CBLS = {url = "https://github.com/JuliaConstraints/CBLS.jl.git", rev = "dev"}
+XCSP3 = {url = "https://github.com/JuliaConstraints/XCSP3.jl.git", rev = "dev"}
 LocalSearchSolvers = {path = ".."}
 
 [compat]

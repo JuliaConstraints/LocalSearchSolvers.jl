@@ -27,6 +27,9 @@ LocalSearchSolversXCSP3Ext = "XCSP3"
 LocalSearchSolversDistributedExt = "Distributed"
 LocalSearchSolversMetaStrategistExt = "MetaStrategist"
 
+[sources]
+XCSP3 = {url = "https://github.com/JuliaConstraints/XCSP3.jl.git", rev = "dev"}
+
 [compat]
 XCSP3 = "1"
 Aqua = "0.8"
