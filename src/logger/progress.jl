@@ -70,40 +70,23 @@ end
 Calculate the current progress as a value between 0.0 and 1.0.
 Returns -1.0 if progress cannot be determined.
 """
-function calculate_progress(tracker::ProgressTracker)
-    if tracker.mode == ITERATION && !isnothing(tracker.total_iterations)
-        return min(1.0, tracker.current_iteration / tracker.total_iterations)
-    elseif tracker.mode == TIME && !isnothing(tracker.total_time)
-        elapsed = time() - tracker.start_time
-        return min(1.0, elapsed / tracker.total_time)
-    elseif tracker.mode == ERROR_REDUCTION && tracker.initial_error != Inf
-        # Error reduction progress (0 = no reduction, 1 = error eliminated)
-        error_reduction = 1.0 - (tracker.current_error / tracker.initial_error)
-        return max(0.0, min(1.0, error_reduction))
-    elseif tracker.mode == MIXED
-        # Choose best available progress metric
-        if !isnothing(tracker.total_iterations)
-            return min(1.0, tracker.current_iteration / tracker.total_iterations)
-        elseif !isnothing(tracker.total_time)
-            elapsed = time() - tracker.start_time
-            return min(1.0, elapsed / tracker.total_time)
-        elseif tracker.initial_error != Inf
-            error_reduction = 1.0 - (tracker.current_error / tracker.initial_error)
-            return max(0.0, min(1.0, error_reduction))
-        end
-    elseif tracker.mode == SMART
-        # Only show progress for time/iteration when limits are set
-        if !isnothing(tracker.total_iterations)
-            return min(1.0, tracker.current_iteration / tracker.total_iterations)
-        elseif !isnothing(tracker.total_time)
-            elapsed = time() - tracker.start_time
-            return min(1.0, elapsed / tracker.total_time)
-        end
-        # No progress display if no limits are set
-        return -1.0
-    end
+calculate_progress(tracker::ProgressTracker) = _calculate_progress(tracker)
 
-    # Default: indeterminate progress
+function _calculate_progress(tracker)
+    mode = tracker.mode
+    iterations = tracker.total_iterations
+    if mode in (ITERATION, MIXED, SMART) && !isnothing(iterations)
+        return min(1.0, tracker.current_iteration / iterations)
+    end
+    seconds = tracker.total_time
+    if mode in (TIME, MIXED, SMART) && !isnothing(seconds)
+        return min(1.0, (time() - tracker.start_time) / seconds)
+    end
+    initial_error = tracker.initial_error
+    if mode in (ERROR_REDUCTION, MIXED) && initial_error != Inf
+        error_reduction = 1.0 - tracker.current_error / initial_error
+        return max(0.0, min(1.0, error_reduction))
+    end
     return -1.0
 end
 

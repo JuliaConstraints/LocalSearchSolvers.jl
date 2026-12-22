@@ -17,7 +17,7 @@ end
 ```
 
 - `solution`: Boolean flag directly indicating if this configuration is a solution
-- `value`: For satisfaction problems, represents the error (0.0 for solutions); for optimization problems, represents the objective value
+- `value`: For satisfaction problems, represents the penalty (0.0 for solutions); for optimization problems, represents the objective value
 - `values`: The actual variable assignments
 
 ### Pool
@@ -27,12 +27,13 @@ The `Pool` maintains the best configurations found during solving:
 ```julia
 mutable struct _Pool{T} <: AbstractPool
     best::Int  # Index of best configuration
-    configurations::Vector{Configuration{T}>  # All stored configurations
+    configurations::Union{Tuple{Configuration{T}},Vector{Configuration{T}}}
     status::PoolStatus
     value::Float64  # Value of best configuration
 end
 ```
 
+- A single configuration is stored in a tuple. Admission to a multi-solution pool uses a vector.
 - Solution status is checked via `has_solution(pool)`, which delegates to `is_solution(best_config(pool))`
 - Best values are accessed via `best_values(pool)`
 
@@ -59,16 +60,16 @@ A configuration is considered a solution when:
    ```julia
    # In Configuration constructor
    val = compute_costs(m, values, X)
-   sol = val ≈ 0.0  # Solution if error is approximately zero
+   sol = val ≈ 0.0  # Solution if penalty is approximately zero
    ```
 
 2. During solving:
    ```julia
-   # In set_error!
-   function set_error!(s::_State, err)
-       sat = err ≈ 0.0
+   # In set_penalty!
+   function set_penalty!(s::_State, penalty)
+       sat = penalty ≈ 0.0
        set_sat!(s, sat)  # Update solution flag
-       !sat && set_value!(s, err)
+       !sat && set_value!(s, penalty)
    end
    ```
 
@@ -129,7 +130,7 @@ end
 
 ```julia
 # In _compute!
-if get_error(s) == 0.0  # If solution found
+if get_penalty(s) == 0.0  # If solution found
     _optimizing(s) && _compute_objective!(s, o)  # If optimizing, compute objective
     is_sat(s) && (s.pool = pool(s.state.configuration))  # If satisfaction problem, update pool
     return true

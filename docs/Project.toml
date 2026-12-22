@@ -1,0 +1,23 @@
+[deps]
+CBLS = "a3809bfe-37bb-4d48-a667-bac4c6be8d90"
+Constraints = "30f324ab-b02d-43f0-b619-e131c61659f7"
+MathOptInterface = "b8f27783-ece8-5eb3-8dc8-9495eed66fee"
+MetaStrategist = "989f9ba8-86ac-4138-b458-047055bae907"
+XCSP3 = "bb10fa4c-83a6-4385-9a0a-8a86edc06950"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+LocalSearchSolvers = "2b10edaa-728d-4283-ac71-07e312d6ccf3"
+
+[sources]
+CBLS = {url = "https://github.com/JuliaConstraints/CBLS.jl.git", rev = "dev"}
+XCSP3 = {url = "https://github.com/JuliaConstraints/XCSP3.jl.git", rev = "dev"}
+LocalSearchSolvers = {path = ".."}
+
+[compat]
+CBLS = "1"
+Constraints = "1"
+MathOptInterface = "1"
+MetaStrategist = "1"
+XCSP3 = "1"
+Documenter = "1"
+julia = "1.12"

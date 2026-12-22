@@ -12,32 +12,18 @@ const log_modes = Dict(
 )
 
 """
-    Options()
-# Arguments:
-- `dynamic::Bool`: is the model dynamic?
-- `iteration::Union{Int, Float64}`: limit on the number of iterations
-- `print_level::Symbol`: verbosity to choose among `:silent`, `:minimal`, `:partial`, `:verbose`
-- `solutions::Int`: number of solutions to return
-- `specialize::Bool`: should the types of the model be specialized or not. Usually yes for static problems. For dynamic in depends if the user intend to introduce new types. The specialized model is about 10% faster.
-- `tabu_time::Int`: DESCRIPTION
-- `tabu_local::Int`: DESCRIPTION
-- `tabu_delta::Float64`: DESCRIPTION
-- `threads::Int`: Number of threads to use
-- `time_limit::Float64`: time limit in seconds
-- `function Options(; dynamic = false, iteration = 10000, print_level = :minimal, solutions = 1, specialize = !dynamic, tabu_time = 0, tabu_local = 0, tabu_delta = 0.0, threads = typemax(0), time_limit = Inf)
+    Options(; kwargs...)
 
-```julia
-# Setting options in JuMP syntax: print_level, time_limit, iteration
-model = Model(CBLS.Optimizer)
-set_optimizer_attribute(model, "iteration", 100)
-set_optimizer_attribute(model, "print_level", :verbose)
-set_time_limit_sec(model, 5.0)
-```
+Mutable search, scheduling, logging and preparation configuration. Scalar iteration/time limits become absolute limits; tuples `(true, limit)` apply only after a feasible result exists. Defaults are 100 iterations and one second, with one requested solution.
+
+`process_threads_map` maps worker ids to requested thread counts; `specialize=!dynamic` selects model type specialization. Legacy tabu_time/tabu_local/tabu_delta fields tune compatibility restart bookkeeping; typed MetaStrategy components hold their own policies.
+
+Logger/tracker options apply when these objects are constructed. `diagnostics=nothing` disables events and `execution_builder=nothing` chooses the historical loop. Positive solution capacity is validated; most other fields are interpreted by their consumers. Supplied worker maps, sinks and builders are retained by reference.
 """
 mutable struct Options
     dynamic::Bool
     info_path::String
-    iteration::Tuple{Bool, Union{Int, Float64}}
+    iteration::Union{Tuple{Bool, Int}, Tuple{Bool, Float64}}
     print_level::Symbol
     process_threads_map::Dict{Int, Int}
     solutions::Int
@@ -59,6 +45,8 @@ mutable struct Options
     show_remote_progress::Bool
     progress_layout::Symbol
     use_progress_meter::Bool
+    diagnostics::Union{Nothing, DiagnosticLog}
+    execution_builder::Any
 
     function Options(;
             dynamic = false,
@@ -84,8 +72,11 @@ mutable struct Options
             show_sub_progress = false,
             show_remote_progress = false,
             progress_layout = :stacked,
-            use_progress_meter = true
+            use_progress_meter = true,
+            diagnostics::Union{Nothing, DiagnosticLog} = nothing,
+            execution_builder = nothing
     )
+        solutions >= 1 || throw(ArgumentError("solutions must be positive"))
         # Use standard warnings instead of custom logger to avoid circular dependencies
         if dynamic && specialize
             @warn "The model types are specialized to the starting domains, constraints, and objectives types. Dynamic elements that add a new type will raise an error!"
@@ -111,7 +102,7 @@ mutable struct Options
             @warn "Both iteration and time limits are disabled. Optimization runs will run infinitely."
         end
 
-        new(
+        return new(
             dynamic,
             info_path,
             new_iteration,
@@ -135,7 +126,9 @@ mutable struct Options
             show_sub_progress,
             show_remote_progress,
             progress_layout,
-            use_progress_meter
+            use_progress_meter,
+            diagnostics,
+            execution_builder
         )
     end
 end
@@ -143,75 +136,55 @@ end
 # _verbose function removed as it's no longer needed
 
 """
-    _dynamic(options) = begin
-
-DOCSTRING
+Read whether dynamic-model behavior is configured.
 """
 _dynamic(options) = options.dynamic
 
 """
-    _dynamic!(options, dynamic) = begin
-
-DOCSTRING
+Replace the dynamic-model flag. This does not rebuild specialized models or prepared execution contexts; configure between runs.
 """
 _dynamic!(options, dynamic) = options.dynamic = dynamic
 
 """
-    _info_path(options, path)
-
-DOCSTRING
+Return the configured run-summary output path, with an empty string disabling export.
 """
 _info_path(options) = options.info_path
 
 """
-    _info_path!(options, iterations) = begin
-
-DOCSTRING
+Replace the run-summary output path. Its directory is not created or validated here.
 """
 _info_path!(options, path) = options.info_path = path
 
 """
-    _iteration(options) = begin
-
-DOCSTRING
+Return `(requires_solution, limit)` for the trajectory iteration budget.
 """
 _iteration(options) = options.iteration
 
 """
-    _iteration!(options, iterations) = begin
-
-DOCSTRING
+Set the iteration budget from a tuple, or wrap a scalar limit as `(false, limit)`. Limits are checked at iteration boundaries.
 """
 _iteration!(options, iterations) = options.iteration = iterations
 function _iteration!(options, iterations::Union{Int, Float64})
-    options.iteration = (false, iterations)
+    return options.iteration = (false, iterations)
 end
 
 """
-    _print_level(options) = begin
-
-DOCSTRING
+Read the legacy verbosity symbol controlling solver display.
 """
 _print_level(options) = options.print_level
 
 """
-    _print_level!(options, level) = begin
-
-DOCSTRING
+Replace the legacy verbosity symbol without validating it or rebuilding the current logger.
 """
 _print_level!(options, level) = options.print_level = level
 
 """
-    _process_threads_map(options)
-
-TBW
+Return the borrowed worker-id to requested-thread-count dictionary.
 """
 _process_threads_map(options) = options.process_threads_map
 
 """
-    _process_threads_map!(options, ptm)
-
-TBW
+Replace the worker/thread mapping by reference, or convert a vector to a dictionary indexed by enumeration. Running worker/thread availability is checked during initialization.
 """
 _process_threads_map!(options, ptm::AbstractDict) = options.process_threads_map = ptm
 
@@ -220,100 +193,75 @@ function _process_threads_map!(options, ptm::AbstractVector)
 end
 
 """
-    _solutions(options) = begin
-
-DOCSTRING
+Read the positive requested pool capacity/solution stopping limit.
 """
 _solutions(options) = options.solutions
 
 """
-    _solutions!(options, solutions) = begin
-
-DOCSTRING
+Set the requested solution capacity, rejecting values below one with `ArgumentError`. Existing pool snapshots are not trimmed immediately.
 """
-_solutions!(options, solutions) = options.solutions = solutions
+function _solutions!(options, solutions)
+    solutions >= 1 || throw(ArgumentError("solutions must be positive"))
+    return options.solutions = solutions
+end
 
 """
-    _specialize(options) = begin
-
-DOCSTRING
+Read whether solver initialization should specialize model container types.
 """
 _specialize(options) = options.specialize
 
 """
-    _specialize!(options, specialize) = begin
-
-DOCSTRING
+Replace the specialization flag. Model replacement occurs during initialization rather than in this setter.
 """
 _specialize!(options, specialize) = options.specialize = specialize
 
 """
-    _tabu_time(options) = begin
-
-DOCSTRING
+Read the legacy local-minimum tabu tuning value. A zero value is filled from model size during local initialization.
 """
 _tabu_time(options) = options.tabu_time
 
 """
-    _tabu_time!(options, time) = begin
-
-DOCSTRING
+Replace the legacy tabu tuning value without changing the separately configured MetaStrategy tabu component.
 """
-_tabu_time!(options, time) = options.tabu_time = time
+_tabu_time!(options, time) = setfield!(options, :tabu_time, Int(time))
 
 """
-    _tabu_local(options) = begin
-
-DOCSTRING
+Read the legacy selected-variable tabu tuning value. Zero is filled from tabu_time during local initialization.
 """
 _tabu_local(options) = options.tabu_local
 
 """
-    _tabu_local!(options, time) = begin
-
-DOCSTRING
+Replace the legacy selected-variable tuning value without changing the configured strategy's exclusion table.
 """
-_tabu_local!(options, time) = options.tabu_local = time
+_tabu_local!(options, time) = setfield!(options, :tabu_local, Int(time))
 
 """
-    _tabu_delta(options) = begin
-
-DOCSTRING
+Read the legacy restart-adjustment value used by `_restart!`.
 """
 _tabu_delta(options) = options.tabu_delta
 
 """
-    _tabu_delta!(options, time) = begin
-
-DOCSTRING
+Replace the legacy restart-adjustment value without validating sign or magnitude.
 """
-_tabu_delta!(options, time) = options.tabu_delta = time
+_tabu_delta!(options, time) = setfield!(options, :tabu_delta, Float64(time))
 
 """
-    _threads(options) = begin
-
-DOCSTRING
+Read the requested thread count for worker `p` (default one), inserting `typemax(Int)` into the mapping if the worker is absent.
 """
 _threads(options, p = 1) = get!(options.process_threads_map, p, typemax(0))
 
 """
-    _threads!(options, threads) = begin
-
-DOCSTRING
+Insert or replace the requested thread count for worker `p` (default one). The actual solver caps it at available Julia threads.
 """
 _threads!(options, threads, p = 1) = push!(options.process_threads_map, p => threads)
 
 """
-    _time_limit(options)
-
-DOCSTRING
+Read `(requires_solution, seconds)` for the wall-time stopping limit.
 """
 _time_limit(options) = options.time_limit
 
 """
-    _time_limit!(options, time::Time) = begin
-
-DOCSTRING
+Set a tuple wall-time limit, or wrap a Float64 seconds value as `(false, seconds)`. Limits are checked at iteration boundaries, so long callbacks can exceed them.
 """
 _time_limit!(options, time::Tuple{Bool, Float64}) = options.time_limit = time
 _time_limit!(options, time::Float64) = options.time_limit = (false, time)
@@ -321,11 +269,9 @@ _time_limit!(options, time::Float64) = options.time_limit = (false, time)
 # Logger option accessors
 
 """
-    _log_level(options, default = nothing)
-
-Get the log level from options. If a default value is provided and the option is not set, return the default.
+Read the configured `log_level` field. The optional default argument is accepted for compatibility and ignored.
 """
-_log_level(options, default = nothing) = default === nothing ? options.log_level : default
+_log_level(options, default = nothing) = options.log_level
 
 """
     _log_level!(options, level)
@@ -335,11 +281,9 @@ Set the log level in options.
 _log_level!(options, level) = options.log_level = level
 
 """
-    _log_mode(options, default = nothing)
-
-Get the log mode from options. If a default value is provided and the option is not set, return the default.
+Read the configured `log_mode` field. The optional default argument is accepted for compatibility and ignored.
 """
-_log_mode(options, default = nothing) = default === nothing ? options.log_mode : default
+_log_mode(options, default = nothing) = options.log_mode
 
 """
     _log_mode!(options, mode)
@@ -349,12 +293,9 @@ Set the log mode in options.
 _log_mode!(options, mode) = options.log_mode = mode
 
 """
-    _log_to_file(options, default = nothing)
-
-Get the log to file flag from options. If a default value is provided and the option is not set, return the default.
+Read the configured `log_to_file` field. The optional default argument is accepted for compatibility and ignored.
 """
-_log_to_file(options, default = nothing) = default === nothing ? options.log_to_file :
-                                           default
+_log_to_file(options, default = nothing) = options.log_to_file
 
 """
     _log_to_file!(options, flag)
@@ -364,11 +305,9 @@ Set the log to file flag in options.
 _log_to_file!(options, flag) = options.log_to_file = flag
 
 """
-    _log_file(options, default = nothing)
-
-Get the log file path from options. If a default value is provided and the option is not set, return the default.
+Read the configured `log_file` field. The optional default argument is accepted for compatibility and ignored.
 """
-_log_file(options, default = nothing) = default === nothing ? options.log_file : default
+_log_file(options, default = nothing) = options.log_file
 
 """
     _log_file!(options, path)
@@ -378,12 +317,9 @@ Set the log file path in options.
 _log_file!(options, path) = options.log_file = path
 
 """
-    _progress_mode(options, default = nothing)
-
-Get the progress mode from options. If a default value is provided and the option is not set, return the default.
+Read the configured `progress_mode` field. The optional default argument is accepted for compatibility and ignored.
 """
-_progress_mode(options, default = nothing) = default === nothing ? options.progress_mode :
-                                             default
+_progress_mode(options, default = nothing) = options.progress_mode
 
 """
     _progress_mode!(options, mode)
@@ -393,12 +329,9 @@ Set the progress mode in options.
 _progress_mode!(options, mode) = options.progress_mode = mode
 
 """
-    _progress_bar_width(options, default = nothing)
-
-Get the progress bar width from options. If a default value is provided and the option is not set, return the default.
+Read the configured `progress_bar_width` field. The optional default argument is accepted for compatibility and ignored.
 """
-_progress_bar_width(options, default = nothing) = default === nothing ?
-                                                  options.progress_bar_width : default
+_progress_bar_width(options, default = nothing) = options.progress_bar_width
 
 """
     _progress_bar_width!(options, width)
@@ -408,13 +341,9 @@ Set the progress bar width in options.
 _progress_bar_width!(options, width) = options.progress_bar_width = width
 
 """
-    _progress_update_interval(options, default = nothing)
-
-Get the progress update interval from options. If a default value is provided and the option is not set, return the default.
+Read the configured `progress_update_interval` field. The optional default argument is accepted for compatibility and ignored.
 """
-_progress_update_interval(options, default = nothing) = default === nothing ?
-                                                        options.progress_update_interval :
-                                                        default
+_progress_update_interval(options, default = nothing) = options.progress_update_interval
 
 """
     _progress_update_interval!(options, interval)
@@ -424,12 +353,9 @@ Set the progress update interval in options.
 _progress_update_interval!(options, interval) = options.progress_update_interval = interval
 
 """
-    _show_sub_progress(options, default = nothing)
-
-Get the show sub-solver progress flag from options. If a default value is provided and the option is not set, return the default.
+Read the configured `show_sub_progress` field. The optional default argument is accepted for compatibility and ignored.
 """
-_show_sub_progress(options, default = nothing) = default === nothing ?
-                                                 options.show_sub_progress : default
+_show_sub_progress(options, default = nothing) = options.show_sub_progress
 
 """
     _show_sub_progress!(options, flag)
@@ -439,12 +365,9 @@ Set the show sub-solver progress flag in options.
 _show_sub_progress!(options, flag) = options.show_sub_progress = flag
 
 """
-    _show_remote_progress(options, default = nothing)
-
-Get the show remote solver progress flag from options. If a default value is provided and the option is not set, return the default.
+Read the configured `show_remote_progress` field. The optional default argument is accepted for compatibility and ignored.
 """
-_show_remote_progress(options, default = nothing) = default === nothing ?
-                                                    options.show_remote_progress : default
+_show_remote_progress(options, default = nothing) = options.show_remote_progress
 
 """
     _show_remote_progress!(options, flag)
@@ -454,12 +377,9 @@ Set the show remote solver progress flag in options.
 _show_remote_progress!(options, flag) = options.show_remote_progress = flag
 
 """
-    _progress_layout(options, default = nothing)
-
-Get the progress layout from options. If a default value is provided and the option is not set, return the default.
+Read the configured `progress_layout` field. The optional default argument is accepted for compatibility and ignored.
 """
-_progress_layout(options, default = nothing) = default === nothing ?
-                                               options.progress_layout : default
+_progress_layout(options, default = nothing) = options.progress_layout
 
 """
     _progress_layout!(options, layout)
@@ -469,12 +389,9 @@ Set the progress layout in options.
 _progress_layout!(options, layout) = options.progress_layout = layout
 
 """
-    _use_progress_meter(options, default = nothing)
-
-Get the use progress meter flag from options. If a default value is provided and the option is not set, return the default.
+Read the configured `use_progress_meter` field. The optional default argument is accepted for compatibility and ignored.
 """
-_use_progress_meter(options, default = nothing) = default === nothing ?
-                                                  options.use_progress_meter : default
+_use_progress_meter(options, default = nothing) = options.use_progress_meter
 
 """
     _use_progress_meter!(options, flag)
@@ -483,10 +400,92 @@ Set the use progress meter flag in options.
 """
 _use_progress_meter!(options, flag) = options.use_progress_meter = flag
 
-function set_option!(options, name, value)
-    eval(Symbol("_" * name * "!"))(options, value)
+"""
+Return the configured preparation builder reference, possibly `nothing`. The optional default argument is accepted but ignored.
+"""
+_execution_builder(options, default = nothing) = options.execution_builder
+"""
+Replace the options' preparation builder reference. Configure between runs; existing prepared contexts are not rebuilt by this assignment.
+"""
+_execution_builder!(options, value) = options.execution_builder = value
+
+"""
+Return the options' retained diagnostic sink, possibly `nothing`. The optional default argument is accepted but ignored.
+"""
+_diagnostics(options, default = nothing) = options.diagnostics
+"""
+Replace the options' diagnostic sink reference. Updating a solver through its public diagnostics setter also propagates it to existing local loggers.
+"""
+_diagnostics!(options, value) = options.diagnostics = value
+
+const OPTION_ACCESSORS = (
+    :dynamic,
+    :info_path,
+    :iteration,
+    :print_level,
+    :process_threads_map,
+    :solutions,
+    :specialize,
+    :tabu_time,
+    :tabu_local,
+    :tabu_delta,
+    :threads,
+    :time_limit,
+    :log_level,
+    :log_mode,
+    :log_to_file,
+    :log_file,
+    :progress_mode,
+    :progress_bar_width,
+    :progress_update_interval,
+    :show_sub_progress,
+    :show_remote_progress,
+    :progress_layout,
+    :use_progress_meter,
+    :diagnostics,
+    :execution_builder
+)
+
+for name in OPTION_ACCESSORS
+    getter = Symbol(:_, name)
+    setter = Symbol(:_, name, :!)
+    @eval get_option(options::Options, ::Val{$(QuoteNode(name))}, args...) = $getter(
+        options, args...)
+    @eval set_option!(options::Options, ::Val{$(QuoteNode(name))}, value) = $setter(
+        options, value)
 end
 
-function get_option(options, name, args...)
-    eval(Symbol("_" * name))(options, args...)
+@doc """
+Read a named option using a Symbol, string or Val. Extra arguments are forwarded to its accessor; built-in logger accessors accept but ignore fallback defaults. Unknown names have no matching Val method.
+""" get_option
+
+@doc """
+Replace a named option through its accessor. Configure between runs; most setters do not rebuild existing loggers, trackers or prepared contexts. The solver diagnostics setter additionally updates existing local logger sinks. Unknown names have no matching Val method.
+""" set_option!
+
+function get_option(options::Options, name::Symbol, args...)
+    get_option(options, Val(name), args...)
+end
+function get_option(options::Options, name::AbstractString, args...)
+    get_option(options, Symbol(name), args...)
+end
+set_option!(options::Options, name::Symbol, value) = set_option!(options, Val(name), value)
+function set_option!(options::Options, name::AbstractString, value)
+    set_option!(options, Symbol(name), value)
+end
+
+@testitem "Option defaults do not override configured values" default_imports=false begin
+    import LocalSearchSolvers as LS
+    import Test: @test
+
+    options = LS.Options(
+        log_mode = :silent,
+        progress_mode = :none,
+        progress_update_interval = 0.25,
+        show_remote_progress = true
+    )
+    @test LS.get_option(options, "log_mode", :full) === :silent
+    @test LS.get_option(options, "progress_mode", :mixed) === :none
+    @test LS.get_option(options, "progress_update_interval", 0.1) == 0.25
+    @test LS.get_option(options, "show_remote_progress", false)
 end

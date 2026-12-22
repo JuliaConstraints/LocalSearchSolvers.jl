@@ -1,0 +1,47 @@
+name: Release checks
+on:
+  push:
+    branches: [feature-github-sync-v1]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        julia: ['1.12', '1.13']
+    env:
+      JULIA_NUM_THREADS: '2'
+      JULIA_NUM_PRECOMPILE_TASKS: '2'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia }}
+      - uses: julia-actions/cache@v2
+      - name: Test release candidate
+        shell: julia --startup-file=no --project=@temp {0}
+        run: |
+          using Pkg, TOML
+          project = TOML.parsefile("Project.toml")
+          @assert VersionNumber(project["version"]) == v"1.0.0"
+          # Test against the matching release sources before registry publication.
+          packages = [Pkg.PackageSpec(path=pwd())]
+          for name in split("XCSP3")
+              dir = joinpath(ENV["RUNNER_TEMP"], name)
+              url = "https://github.com/JuliaConstraints/$name.jl.git"
+              run(`git clone --quiet --depth=1 --branch feature-github-sync-v1 $url $dir`)
+              metadata = TOML.parsefile(joinpath(dir, "Project.toml"))
+              @assert metadata["name"] == name && metadata["version"] == "1.0.0"
+              push!(packages, Pkg.PackageSpec(path=dir))
+          end
+          Pkg.develop(packages)
+          Pkg.test(project["name"]; coverage=true)

@@ -50,7 +50,7 @@ jobs:
       fail-fast: false
       matrix:
         version:
-          - "lts" # automatically expands to the latest LTS release of Julia
+          - "1.12"
           - "1" # automatically expands to the latest stable 1.x release of Julia
           - "pre" # automatically expands to the latest pre-release of Julia
         os:

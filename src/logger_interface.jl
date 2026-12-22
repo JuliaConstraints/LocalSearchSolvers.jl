@@ -3,7 +3,7 @@
 """
     LogLevel
 
-Enumeration of log levels for controlling verbosity.
+Verbosity enum ordered from `SILENT=0` through `LOG_ERROR=1`, `WARN=2`, `INFO=3` and `DEBUG=4`. Larger values include less severe messages. Use `symbol_to_log_level` for named configuration; direct integer construction accepts only declared values.
 """
 @enum LogLevel begin
     SILENT = 0  # No logging
@@ -16,7 +16,7 @@ end
 """
     ProgressMode
 
-Enumeration of progress tracking modes.
+Display-policy enum: `NONE=0`, `ITERATION=1`, `TIME=2`, `ERROR_REDUCTION=3`, `OBJECTIVE=4`, `MIXED=5`, `SMART=6`. Mixed chooses available iteration, time or error progress; Smart uses declared iteration/time budgets only. Objective is a stored mode but the basic ProgressTracker has no numerical objective-progress branch. Use `symbol_to_progress_mode` for configuration; integer construction accepts declared values only.
 """
 @enum ProgressMode begin
     NONE = 0        # No progress tracking
