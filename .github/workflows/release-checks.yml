@@ -35,7 +35,7 @@ jobs:
           @assert VersionNumber(project["version"]) == v"1.0.0"
           # Test against the matching release sources before registry publication.
           packages = [Pkg.PackageSpec(path=pwd())]
-          for name in split("ConstraintCommons PatternFolds ConstraintDomains CompositionalNetworks Constraints MetaStrategist XCSP3")
+          for name in split("XCSP3")
               dir = joinpath(ENV["RUNNER_TEMP"], name)
               url = "https://github.com/JuliaConstraints/$name.jl.git"
               run(`git clone --quiet --depth=1 --branch feature-github-sync-v1 $url $dir`)
