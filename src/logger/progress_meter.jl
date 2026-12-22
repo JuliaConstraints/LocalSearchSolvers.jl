@@ -1,17 +1,35 @@
 # ProgressMeter-based implementation of progress tracking
 
+# Terminal rendering is opt-in. ProgressMeter itself imports Distributed and
+# starts process-management tasks, so numerical/local runtime loading must not
+# initialize it. These calls still construct and update the real ProgressMeter.
+const _progress_module = Base.OncePerProcess{Module}() do
+    Base.require(Base.PkgId(
+        Base.UUID("92933f4c-e287-5a05-a399-4b506db050ca"), "ProgressMeter"))
+end
+_progress_binding(name) = Base.invokelatest(getglobal, _progress_module(), name)
+function _progress_construct(name, arguments...; keywords...)
+    Base.invokelatest(_progress_binding(name), arguments...; keywords...)
+end
+_progress_isa(value, name) = isa(value, _progress_binding(name))
+function _progress_storage_type()
+    progress, threshold, unknown = _progress_binding(:Progress),
+    _progress_binding(:ProgressThresh), _progress_binding(:ProgressUnknown)
+    return Union{progress, threshold, unknown}
+end
+
 """
     ProgressMeterTracker <: AbstractProgressTracker
 
 Concrete implementation of progress tracker using ProgressMeter.jl for persistent display.
 """
-mutable struct ProgressMeterTracker <: AbstractProgressTracker
+mutable struct ProgressMeterTracker{P, G} <: AbstractProgressTracker
     # Mode configuration
     mode::ProgressMode
     solver_id::String
 
     # ProgressMeter instances
-    progress::Union{Progress, ProgressThresh, ProgressUnknown, Nothing}
+    progress::Union{P, Nothing}
 
     # Tracking state (similar to current ProgressTracker)
     total_iterations::Union{Int, Nothing}
@@ -28,7 +46,7 @@ mutable struct ProgressMeterTracker <: AbstractProgressTracker
     # Display settings
     enabled::Bool
     bar_width::Int
-    bar_glyphs::BarGlyphs
+    bar_glyphs::G
     update_interval::Float64
 
     # Constructor
@@ -38,7 +56,7 @@ mutable struct ProgressMeterTracker <: AbstractProgressTracker
             total_iterations::Union{Int, Nothing} = nothing,
             total_time::Union{Float64, Nothing} = nothing,
             bar_width::Int = 50,
-            bar_glyphs::Union{BarGlyphs, Nothing} = nothing,
+            bar_glyphs = nothing,
             update_interval::Float64 = 0.1
     )
         # Create appropriate ProgressMeter instance based on mode
@@ -47,7 +65,17 @@ mutable struct ProgressMeterTracker <: AbstractProgressTracker
             bar_width, bar_glyphs, update_interval
         )
 
-        return new(
+        glyphs = mode == NONE && bar_glyphs === nothing ? nothing :
+                 bar_glyphs === nothing ?
+                 _progress_construct(
+            :BarGlyphs, '|', '█', ['▏', '▎', '▍', '▌', '▋', '▊', '▉'], ' ', '|') :
+                 bar_glyphs
+        glyphs === nothing || _progress_isa(glyphs, :BarGlyphs) ||
+            throw(ArgumentError("Expected ProgressMeter.BarGlyphs."))
+        # NONE still exposes the historical tracker/counters and may later switch
+        # to a live terminal mode. Its dormant slot accepts that future meter.
+        storage = mode == NONE ? Any : _progress_storage_type()
+        return new{storage, typeof(glyphs)}(
             mode,
             solver_id,
             progress,
@@ -63,8 +91,7 @@ mutable struct ProgressMeterTracker <: AbstractProgressTracker
             nothing,
             true,
             bar_width,
-            bar_glyphs === nothing ?
-            BarGlyphs('|', '█', ['▏', '▎', '▍', '▌', '▋', '▊', '▉'], ' ', '|') : bar_glyphs,
+            glyphs,
             update_interval
         )
     end
@@ -83,12 +110,13 @@ function create_progress_meter(
 
     # Set default bar glyphs if not provided
     if bar_glyphs === nothing
-        bar_glyphs = BarGlyphs('|', '█', ['▏', '▎', '▍', '▌', '▋', '▊', '▉'], ' ', '|')
+        bar_glyphs = _progress_construct(
+            :BarGlyphs, '|', '█', ['▏', '▎', '▍', '▌', '▋', '▊', '▉'], ' ', '|')
     end
 
     # Create progress meter based on mode
     if mode == ITERATION && !isnothing(total_iterations)
-        return Progress(
+        return _progress_construct(:Progress,
             total_iterations;
             dt = update_interval,
             desc = "[$solver_id] ",
@@ -96,14 +124,14 @@ function create_progress_meter(
         )
     elseif mode == TIME && !isnothing(total_time)
         # For time-based progress, we'll use a threshold-based approach
-        return ProgressThresh(
+        return _progress_construct(:ProgressThresh,
             total_time;
             dt = update_interval,
             desc = "[$solver_id] "
         )
     elseif (mode == ERROR_REDUCTION || mode == OBJECTIVE) && !isnothing(total_iterations)
         # For error/objective-based progress with known iterations
-        return Progress(
+        return _progress_construct(:Progress,
             total_iterations;
             dt = update_interval,
             desc = "[$solver_id] "
@@ -111,14 +139,14 @@ function create_progress_meter(
     elseif mode == MIXED || mode == SMART
         # For mixed mode, choose based on available limits
         if !isnothing(total_iterations)
-            return Progress(
+            return _progress_construct(:Progress,
                 total_iterations;
                 dt = update_interval,
                 desc = "[$solver_id] ",
                 showspeed = true
             )
         elseif !isnothing(total_time)
-            return ProgressThresh(
+            return _progress_construct(:ProgressThresh,
                 total_time;
                 dt = update_interval,
                 desc = "[$solver_id] "
@@ -127,7 +155,7 @@ function create_progress_meter(
     end
 
     # Default to ProgressUnknown for indeterminate progress
-    return ProgressUnknown(
+    return _progress_construct(:ProgressUnknown,
         dt = update_interval,
         desc = "[$solver_id] ",
         spinner = true
@@ -230,47 +258,71 @@ function update_progress!(tracker::ProgressMeterTracker;
         if tracker.mode == ITERATION
             # For iteration-based progress, use next! or update!
             if !isnothing(iteration)
-                update!(tracker.progress, iteration; showvalues = showvalues)
+                _progress_construct(
+                    :update!, tracker.progress, iteration; showvalues = showvalues)
             end
         elseif tracker.mode == TIME
             # For time-based progress, update with elapsed time
             elapsed = current_time - tracker.start_time
-            update!(tracker.progress, elapsed; showvalues = showvalues)
+            _progress_construct(
+                :update!, tracker.progress, elapsed; showvalues = showvalues)
         elseif tracker.mode == ERROR_REDUCTION && !isnothing(error)
             # For error-based progress, update with error reduction
             if tracker.initial_error != Inf
                 error_reduction = 1.0 - (error / tracker.initial_error)
-                update!(tracker.progress, error_reduction * tracker.total_iterations;
+                progress = round(
+                    Int, clamp(error_reduction, 0.0, 1.0) *
+                         tracker.total_iterations)
+                _progress_construct(:update!, tracker.progress, progress;
                     showvalues = showvalues)
             end
         elseif tracker.mode == OBJECTIVE && !isnothing(objective) &&
                !isnothing(tracker.best_objective)
             # For objective-based progress, just update with current iteration
-            if !isnothing(iteration) && !isnothing(tracker.total_iterations)
-                update!(tracker.progress, iteration; showvalues = showvalues)
+            if !isnothing(tracker.total_iterations)
+                _progress_construct(:update!, tracker.progress,
+                    tracker.current_iteration; showvalues = showvalues)
             end
         elseif tracker.mode == MIXED || tracker.mode == SMART
             # Choose best available metric
-            if !isnothing(iteration) && !isnothing(tracker.total_iterations)
-                update!(tracker.progress, iteration; showvalues = showvalues)
+            if !isnothing(tracker.total_iterations)
+                _progress_construct(:update!, tracker.progress,
+                    tracker.current_iteration; showvalues = showvalues)
             elseif !isnothing(tracker.total_time)
                 elapsed = current_time - tracker.start_time
-                update!(tracker.progress, elapsed; showvalues = showvalues)
+                _progress_construct(
+                    :update!, tracker.progress, elapsed; showvalues = showvalues)
             elseif tracker.mode == MIXED && tracker.initial_error != Inf &&
                    !isnothing(error)
                 error_reduction = 1.0 - (error / tracker.initial_error)
-                next!(tracker.progress; showvalues = showvalues)
+                _progress_construct(:next!, tracker.progress; showvalues = showvalues)
             else
                 # For indeterminate progress, just call next!
-                next!(tracker.progress; showvalues = showvalues)
+                _progress_construct(:next!, tracker.progress; showvalues = showvalues)
             end
         else
             # For indeterminate progress, just call next!
-            next!(tracker.progress; showvalues = showvalues)
+            _progress_construct(:next!, tracker.progress; showvalues = showvalues)
         end
     end
 
     return current_time
+end
+
+@testitem "Mixed progress accepts status-only updates" default_imports=false begin
+    import LocalSearchSolvers as LS
+    import Test: @test
+
+    tracker = LS.ProgressMeterTracker(;
+        mode = LS.MIXED,
+        total_iterations = 10,
+        total_time = 1.0,
+        update_interval = Inf
+    )
+    LS.update_progress!(tracker; iteration = 1, error = 2.0)
+    @test LS.update_progress!(tracker; has_valid_solution = true) isa Float64
+    @test tracker.current_iteration == 1
+    @test tracker.has_valid_solution
 end
 
 """
@@ -288,13 +340,15 @@ function display_progress!(
         # Generate showvalues with additional information
         showvalues = generate_showvalues(tracker)
 
-        if isa(tracker.progress, Progress)
-            update!(tracker.progress, tracker.current_iteration; showvalues = showvalues)
-        elseif isa(tracker.progress, ProgressThresh)
+        if _progress_isa(tracker.progress, :Progress)
+            _progress_construct(:update!, tracker.progress,
+                tracker.current_iteration; showvalues = showvalues)
+        elseif _progress_isa(tracker.progress, :ProgressThresh)
             elapsed = time() - tracker.start_time
-            update!(tracker.progress, elapsed; showvalues = showvalues)
+            _progress_construct(
+                :update!, tracker.progress, elapsed; showvalues = showvalues)
         else
-            next!(tracker.progress; showvalues = showvalues)
+            _progress_construct(:next!, tracker.progress; showvalues = showvalues)
         end
     end
 end
@@ -307,12 +361,13 @@ Display the final progress state and add a newline.
 function finalize_progress!(tracker::ProgressMeterTracker, logger::AbstractLogger)
     if !isnothing(tracker.progress) && tracker.enabled
         # Set to 100% completion if we have a total
-        if !isnothing(tracker.total_iterations) && isa(tracker.progress, Progress)
-            update!(tracker.progress, tracker.total_iterations)
+        if !isnothing(tracker.total_iterations) &&
+           _progress_isa(tracker.progress, :Progress)
+            _progress_construct(:update!, tracker.progress, tracker.total_iterations)
         end
 
         # Finalize the progress display
-        finish!(tracker.progress)
+        _progress_construct(:finish!, tracker.progress)
     end
 end
 
@@ -389,42 +444,7 @@ end
 Calculate the current progress as a value between 0.0 and 1.0.
 Returns -1.0 if progress cannot be determined.
 """
-function calculate_progress(tracker::ProgressMeterTracker)
-    if tracker.mode == ITERATION && !isnothing(tracker.total_iterations)
-        return min(1.0, tracker.current_iteration / tracker.total_iterations)
-    elseif tracker.mode == TIME && !isnothing(tracker.total_time)
-        elapsed = time() - tracker.start_time
-        return min(1.0, elapsed / tracker.total_time)
-    elseif tracker.mode == ERROR_REDUCTION && tracker.initial_error != Inf
-        # Error reduction progress (0 = no reduction, 1 = error eliminated)
-        error_reduction = 1.0 - (tracker.current_error / tracker.initial_error)
-        return max(0.0, min(1.0, error_reduction))
-    elseif tracker.mode == MIXED
-        # Choose best available progress metric
-        if !isnothing(tracker.total_iterations)
-            return min(1.0, tracker.current_iteration / tracker.total_iterations)
-        elseif !isnothing(tracker.total_time)
-            elapsed = time() - tracker.start_time
-            return min(1.0, elapsed / tracker.total_time)
-        elseif tracker.initial_error != Inf
-            error_reduction = 1.0 - (tracker.current_error / tracker.initial_error)
-            return max(0.0, min(1.0, error_reduction))
-        end
-    elseif tracker.mode == SMART
-        # Only show progress for time/iteration when limits are set
-        if !isnothing(tracker.total_iterations)
-            return min(1.0, tracker.current_iteration / tracker.total_iterations)
-        elseif !isnothing(tracker.total_time)
-            elapsed = time() - tracker.start_time
-            return min(1.0, elapsed / tracker.total_time)
-        end
-        # No progress display if no limits are set
-        return -1.0
-    end
-
-    # Default: indeterminate progress
-    return -1.0
-end
+calculate_progress(tracker::ProgressMeterTracker) = _calculate_progress(tracker)
 
 # Export the ProgressMeterTracker
 export ProgressMeterTracker

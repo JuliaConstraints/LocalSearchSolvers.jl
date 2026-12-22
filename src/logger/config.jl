@@ -163,7 +163,7 @@ end
         total_time::Union{Float64, Nothing} = nothing,
         bar_width::Int = 50,
         update_interval::Float64 = 0.1,
-        bar_glyphs::Union{BarGlyphs, Nothing} = nothing
+        bar_glyphs = nothing
     )
 
 Create a new progress tracker with the specified settings using ProgressMeter.jl.
@@ -175,7 +175,7 @@ function create_progress_tracker(;
         total_time::Union{Float64, Nothing} = nothing,
         bar_width::Int = 50,
         update_interval::Float64 = 0.1,
-        bar_glyphs::Union{BarGlyphs, Nothing} = nothing
+        bar_glyphs = nothing
 )
     # Convert symbol to ProgressMode if needed
     if mode isa Symbol
@@ -200,6 +200,7 @@ end
 Create a progress tracker based on solver options using ProgressMeter.jl.
 """
 function create_progress_tracker_from_options(options::Dict, solver_id::String = "Main")
+    get(options, "use_progress_meter", true) || return nothing
     # Extract relevant options
     progress_mode = get(options, "progress_mode", :mixed)
     if progress_mode isa Symbol
@@ -264,14 +265,15 @@ end
 Create a progress tracker based on solver options using ProgressMeter.jl.
 """
 function create_progress_tracker_from_options(options::Options, solver_id::String = "Main")
+    get_option(options, Val(:use_progress_meter)) || return nothing
     # Extract relevant options using get_option
-    progress_mode = get_option(options, "progress_mode", :mixed)
+    progress_mode = get_option(options, Val(:progress_mode), :mixed)
     if progress_mode isa Symbol
         progress_mode = symbol_to_progress_mode(progress_mode)
     end
 
     # Get iteration limit
-    iter_option = get_option(options, "iteration")
+    iter_option = get_option(options, Val(:iteration))
     total_iterations = nothing
     if iter_option isa Tuple && length(iter_option) >= 2
         # Handle Inf case
@@ -286,15 +288,15 @@ function create_progress_tracker_from_options(options::Options, solver_id::Strin
     end
 
     # Get time limit
-    time_option = get_option(options, "time_limit")
+    time_option = get_option(options, Val(:time_limit))
     total_time = nothing
     if time_option isa Tuple && length(time_option) >= 2
         total_time = time_option[2]
     end
 
     # Get display options
-    bar_width = get_option(options, "progress_bar_width", 50)
-    update_interval = get_option(options, "progress_update_interval", 0.1)
+    bar_width = get_option(options, Val(:progress_bar_width), 50)
+    update_interval = get_option(options, Val(:progress_update_interval), 0.1)
 
     # Create tracker
     return create_progress_tracker(
@@ -358,21 +360,21 @@ Create a Logger based on solver options.
 """
 function create_logger_from_options(options::Options)
     # Extract relevant options using get_option
-    log_level = get_option(options, "log_level")
+    log_level = get_option(options, Val(:log_level))
     if log_level isa Symbol
         log_level = symbol_to_log_level(log_level)
     end
 
-    log_mode = get_option(options, "log_mode")
-    file_path = get_option(options, "log_file")
-    update_interval = get_option(options, "progress_update_interval")
-    show_sub_progress = get_option(options, "show_sub_progress")
-    show_remote_progress = get_option(options, "show_remote_progress")
-    progress_layout = get_option(options, "progress_layout")
+    log_mode = get_option(options, Val(:log_mode))
+    file_path = get_option(options, Val(:log_file))
+    update_interval = get_option(options, Val(:progress_update_interval))
+    show_sub_progress = get_option(options, Val(:show_sub_progress))
+    show_remote_progress = get_option(options, Val(:show_remote_progress))
+    progress_layout = get_option(options, Val(:progress_layout))
 
     # Determine destinations
     destinations = Symbol[]
-    if get_option(options, "log_to_file")
+    if get_option(options, Val(:log_to_file))
         push!(destinations, :file)
     end
     if log_mode != :silent
@@ -392,7 +394,7 @@ function create_logger_from_options(options::Options)
     )
 
     # Return a Logger with the config
-    return Logger(config)
+    return Logger(config; diagnostics = options.diagnostics)
 end
 
 """
@@ -442,21 +444,21 @@ Create a LoggerConfig based on solver options.
 """
 function create_logger_config_from_options(options::Options)
     # Extract relevant options using get_option
-    log_level = get_option(options, "log_level")
+    log_level = get_option(options, Val(:log_level))
     if log_level isa Symbol
         log_level = symbol_to_log_level(log_level)
     end
 
-    log_mode = get_option(options, "log_mode")
-    file_path = get_option(options, "log_file")
-    update_interval = get_option(options, "progress_update_interval")
-    show_sub_progress = get_option(options, "show_sub_progress")
-    show_remote_progress = get_option(options, "show_remote_progress")
-    progress_layout = get_option(options, "progress_layout")
+    log_mode = get_option(options, Val(:log_mode))
+    file_path = get_option(options, Val(:log_file))
+    update_interval = get_option(options, Val(:progress_update_interval))
+    show_sub_progress = get_option(options, Val(:show_sub_progress))
+    show_remote_progress = get_option(options, Val(:show_remote_progress))
+    progress_layout = get_option(options, Val(:progress_layout))
 
     # Determine destinations
     destinations = Symbol[]
-    if get_option(options, "log_to_file")
+    if get_option(options, Val(:log_to_file))
         push!(destinations, :file)
     end
     if log_mode != :silent

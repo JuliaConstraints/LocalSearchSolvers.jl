@@ -44,6 +44,8 @@ function format_progress_bar(tracker::AbstractProgressTracker, logger::AbstractL
     percent = @sprintf("%.1f%%", progress*100)
     bar = "[$(filled)$(empty)] $(percent)"
 
+    seconds = tracker.total_time
+
     # Add context-specific information
     if tracker.mode == ITERATION ||
        (tracker.mode == MIXED && !isnothing(tracker.total_iterations))
@@ -56,9 +58,9 @@ function format_progress_bar(tracker::AbstractProgressTracker, logger::AbstractL
         end
 
         return "[$(tracker.solver_id)] $(bar) $(iter_info)$(valid_info) ($(elapsed_str))"
-    elseif tracker.mode == TIME || (tracker.mode == MIXED && !isnothing(tracker.total_time))
-        time_info = "Time: $(elapsed_str)/$(@sprintf("%.1fs", tracker.total_time))"
-        remaining = @sprintf("%.1fs", max(0.0, tracker.total_time - elapsed))
+    elseif (tracker.mode == TIME || tracker.mode == MIXED) && !isnothing(seconds)
+        time_info = "Time: $(elapsed_str)/$(@sprintf("%.1fs", seconds))"
+        remaining = @sprintf("%.1fs", max(0.0, seconds - elapsed))
 
         if tracker.has_valid_solution
             valid_info = " [Valid: $(@sprintf("%.1fs", tracker.valid_solution_time))]"
