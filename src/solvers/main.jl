@@ -34,6 +34,13 @@ mutable struct MainSolver{R, S, T, M <: _Model, ST <: AbstractState,
     remote_runs::Dict{Int, H}
     remote_results::Dict{Int, Any}
     exclusive_incumbent::Union{Nothing, _Pool{Int}, _ExclusiveFrontier}
+
+    # EmptyState cannot determine ST. Both solver layouts supply it explicitly.
+    function MainSolver{
+            R, S, T, M, ST, D, P, L, K, H}(
+            fields::Vararg{Any, 20}) where {R, S, T, M, ST, D, P, L, K, H}
+        return new{R, S, T, M, ST, D, P, L, K, H}(fields...)
+    end
 end
 
 "Closed field layouts captured from an initialized trajectory during preparation."

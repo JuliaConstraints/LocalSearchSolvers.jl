@@ -10,7 +10,7 @@ end
 struct Weights <: Function
     values::Vector{Float64}
 end
-(cost::Weights)(x) = sum(cost.values .* x)
+(cost::Weights)(x) = sum(w * v for (w, v) in zip(cost.values, x))
 function example(; target = 2, weights = [1.0, 2.0], invalid = false)
     model = LS.model()
     foreach(_ -> LS.variable!(model, LS.domain([0, 1, 2])), 1:2)
