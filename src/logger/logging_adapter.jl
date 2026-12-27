@@ -22,16 +22,25 @@ struct LSLoggerAdapter <: Logging.AbstractLogger
 end
 
 # Implement AbstractLogger interface
+"""
+Apply the adapter's LocalSearchSolvers verbosity threshold to a Julia Logging event. Module, group and event id are ignored.
+"""
 function Logging.shouldlog(logger::LSLoggerAdapter, level, _module, group, id)
     # Convert Logging.LogLevel to our LogLevel
     ls_level = convert_log_level(level)
     return ls_level <= logger.logger.config.level
 end
 
+"""
+Return the Julia Logging minimum level stored when the adapter was constructed.
+"""
 function Logging.min_enabled_level(logger::LSLoggerAdapter)
     return logger.min_level
 end
 
+"""
+Convert a Julia Logging event to a LocalSearchSolvers message, append keyword metadata using `repr`, and route it to the matching logger method. Source location and group metadata are not preserved as structured fields.
+"""
 function Logging.handle_message(
         logger::LSLoggerAdapter, level, message, _module, group, id,
         filepath, line; kwargs...)
@@ -58,6 +67,9 @@ function Logging.handle_message(
 end
 
 # Helper functions to convert between logging levels
+"""
+Map exact Julia Error/Warn/Info levels to their LocalSearchSolvers equivalents; every other level maps to `DEBUG`.
+"""
 function convert_log_level(level::Logging.LogLevel)
     if level == Logging.Error
         return LOG_ERROR
@@ -70,6 +82,9 @@ function convert_log_level(level::Logging.LogLevel)
     end
 end
 
+"""
+Map LocalSearchSolvers error/warn/info to Julia Logging levels. `DEBUG` and `SILENT` both follow the Debug fallback; silence is enforced elsewhere.
+"""
 function convert_to_logging_level(level::LogLevel)
     if level == LOG_ERROR
         return Logging.Error

@@ -9,9 +9,9 @@ function mincut(graph; source, sink, interdiction = 0)
     # Add variables:
     foreach(_ -> variable!(m, d), 0:n)
 
-    # Extract error function from usual_constraint
-    e1 = (x; X) -> error_f(USUAL_CONSTRAINTS[:ordered])(x)
-    e2 = (x; X) -> error_f(USUAL_CONSTRAINTS[:all_different])(x)
+    # Extract penalty function from usual_constraint
+    e1 = (x; X) -> penalty_f(USUAL_CONSTRAINTS[:ordered])(x)
+    e2 = (x; X) -> penalty_f(USUAL_CONSTRAINTS[:all_different])(x)
 
     # Add constraint
     constraint!(m, e1, [source, separator, sink])
@@ -30,10 +30,10 @@ function golomb(n, L = n^2)
     d = domain(0:L)
     foreach(_ -> variable!(m, d), 1:n)
 
-    # Extract error function from usual_constraint
-    e1 = (x; X) -> error_f(USUAL_CONSTRAINTS[:all_different])(x)
-    e2 = (x; X) -> error_f(USUAL_CONSTRAINTS[:all_equal])(x; val = 0)
-    e3 = (x; X) -> error_f(USUAL_CONSTRAINTS[:dist_different])(x)
+    # Extract penalty function from usual_constraint
+    e1 = (x; X) -> penalty_f(USUAL_CONSTRAINTS[:all_different])(x)
+    e2 = (x; X) -> penalty_f(USUAL_CONSTRAINTS[:all_equal])(x; val = 0)
+    e3 = (x; X) -> penalty_f(USUAL_CONSTRAINTS[:dist_different])(x)
 
     # # Add constraints
     constraint!(m, e1, 1:n)
@@ -62,7 +62,7 @@ function sudoku(n; start = nothing)
         foreach(((x, v),) -> variable!(m, 1 ≤ v ≤ N ? domain(v) : d), pairs(start))
     end
 
-    e = (x; X) -> error_f(USUAL_CONSTRAINTS[:all_different])(x)
+    e = (x; X) -> penalty_f(USUAL_CONSTRAINTS[:all_different])(x)
 
     # Add constraints: line, columns; blocks
     foreach(i -> constraint!(m, e, (i * N + 1):((i + 1) * N)), 0:(N - 1))
@@ -90,15 +90,14 @@ end
 
     for m in models
         # describe(m)
+        info_path = joinpath(mktempdir(), "info.json")
         options = Options(
             print_level = :verbose,
-            time_limit = Inf,
-            iteration = Inf,
-            info_path = "info.json",
+            time_limit = 30.0,
+            iteration = 1000,
+            info_path = info_path,
             log_level = :warn, # Silence info messages
-            process_threads_map = Dict{Int, Int}(
-                [2 => 2, 3 => 1]
-            ))
+            process_threads_map = Dict(1 => min(Threads.nthreads(), 2)))
         s = solver(m; options)
         for x in keys(get_variables(s))
             @test get_name(s, x) == "x$x"
@@ -136,7 +135,7 @@ end
         # LocalSearchSolvers._values!(s, Dictionary{Int,Int}())
 
         # display(solution(s))
-        rm("info.json")
+        rm(info_path)
     end
 end
 

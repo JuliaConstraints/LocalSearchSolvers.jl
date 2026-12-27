@@ -117,6 +117,7 @@ Concrete implementation of logger for solver logging.
 """
 mutable struct Logger <: AbstractLogger
     config::LoggerConfig
+    diagnostics::Union{Nothing, DiagnosticLog}
 
     # Constructor with defaults
     function Logger(;
@@ -127,7 +128,8 @@ mutable struct Logger <: AbstractLogger
             update_interval::Float64 = 0.1,
             show_sub_progress::Bool = true,
             show_remote_progress::Bool = true,
-            progress_layout::Symbol = :stacked
+            progress_layout::Symbol = :stacked,
+            diagnostics::Union{Nothing, DiagnosticLog} = nothing
     )
         config = LoggerConfig(
             level = level,
@@ -139,9 +141,33 @@ mutable struct Logger <: AbstractLogger
             show_remote_progress = show_remote_progress,
             progress_layout = progress_layout
         )
-        return new(config)
+        return new(config, diagnostics)
     end
 
     # Constructor from existing config
-    Logger(config::LoggerConfig) = new(config)
+    Logger(config::LoggerConfig; diagnostics = nothing) = new(config, diagnostics)
 end
+_logger_diagnostics(logger::Logger) = logger.diagnostics
+
+"Explicit silent reporting: no terminal/progress/diagnostic sink was requested."
+struct SilentLogger <: AbstractLogger end
+function Base.getproperty(::SilentLogger, name::Symbol)
+    name === :config && return (log_mode = :silent, level = SILENT)
+    name === :diagnostics && return nothing
+    throw(ArgumentError("The silent reporting policy has no configurable field named " *
+                        String(name)))
+end
+function Base.setproperty!(::SilentLogger, name::Symbol, value)
+    name === :diagnostics && value === nothing && return nothing
+    throw(ArgumentError("Select configured reporting explicitly before changing its sinks."))
+end
+_logger_diagnostics(::SilentLogger) = nothing
+_log_enabled(::SilentLogger, ::LogLevel) = false
+_log_macro!(::SilentLogger, ::LogLevel, message, metadata::NamedTuple) = nothing
+log_message(::SilentLogger, ::LogLevel, ::String) = nothing
+log_error(::SilentLogger, ::String) = nothing
+log_warn(::SilentLogger, ::String) = nothing
+log_info(::SilentLogger, ::String) = nothing
+log_debug(::SilentLogger, ::String) = nothing
+reset_logger!(::SilentLogger) = nothing
+log_solver_state(::SilentLogger, args...; kwargs...) = nothing

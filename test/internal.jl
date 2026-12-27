@@ -47,9 +47,9 @@ end
 
 values = [1, 2, 3]
 inds = [1, 2]
-err = (x; X) -> error_f(USUAL_CONSTRAINTS[:all_different])(x)
-c1 = constraint(err, inds)
-c2 = constraint(err, inds)
+penalty = (x; X) -> penalty_f(USUAL_CONSTRAINTS[:all_different])(x)
+c1 = constraint(penalty, inds)
+c2 = constraint(penalty, inds)
 cons = Dictionary(1:2, [c1, c2])
 @testset "Internals: constraints" begin
     for c in cons
@@ -80,8 +80,8 @@ vars = Dictionary(1:2, [x1, x2])
 
 values = [1, 2, 3]
 inds = [1, 2]
-c1 = constraint(err, inds)
-c2 = constraint(err, inds)
+c1 = constraint(penalty, inds)
+c2 = constraint(penalty, inds)
 cons = Dictionary(1:2, [c1, c2])
 
 o1 = objective(sum, "Objective 1: sum")
@@ -97,7 +97,7 @@ objs = Dictionary(1:2, [o1, o2])
     for c in cons
         add!(m, c)
     end
-    constraint!(m, err, [1, 2])
+    constraint!(m, penalty, [1, 2])
 
     for o in objs
         add!(m, o)
@@ -119,4 +119,37 @@ end
 ## Test Solver
 s1 = solver()
 
-LS.get_error(LS.EmptyState())
+@testset "Progress before initialization has no objective" begin
+    initial = LS.EmptyState()
+    tracker = LS.ProgressTracker()
+    @test LS.get_penalty(initial) == Inf
+    @test !LS._optimizing(initial)
+    @test isnothing(LS._update_iteration_progress!(nothing, initial, 0))
+    LS._update_iteration_progress!(tracker, initial, 0)
+    @test tracker.current_error == Inf
+    @test isnothing(tracker.best_objective)
+end
+
+@testset "Threaded optimization preserves each trajectory budget" begin
+    thread_count = min(2, Threads.nthreads())
+    threaded_model = model()
+    foreach(_ -> variable!(threaded_model, domain(1:8)), 1:8)
+    constraint!(threaded_model, Constraints.make_penalty(:all_different), 1:8)
+    objective!(threaded_model,
+        values -> sum(index * value for (index, value) in enumerate(values)))
+    @test !is_sat(threaded_model)
+    threaded_solver = solver(threaded_model;
+        options = Options(
+            print_level = :silent,
+            log_mode = :silent,
+            iteration = (false, 20),
+            time_limit = Inf,
+            process_threads_map = Dict(1 => thread_count),
+            progress_mode = :none,
+            use_progress_meter = false,
+            log_to_file = false
+        ))
+    solve!(threaded_solver)
+    @test iterations(threaded_solver) == 20
+    @test all(subsolver -> iterations(subsolver) == 20, threaded_solver.subs)
+end

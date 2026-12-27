@@ -1,0 +1,17 @@
+[deps]
+Constraints = "30f324ab-b02d-43f0-b619-e131c61659f7"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
+Chairmarks = "0ca39b1e-fe0b-4e98-acfc-b1656634c4de"
+LocalSearchSolvers = "2b10edaa-728d-4283-ac71-07e312d6ccf3"
+PerfChecker = "6309bf6b-a531-4b08-891e-8ee981e5c424"
+
+[sources]
+LocalSearchSolvers = {path = ".."}
+
+[compat]
+Constraints = "1"
+BenchmarkTools = "1"
+Chairmarks = "1"
+PerfChecker = "1.2"
+julia = "1.12"

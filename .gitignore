@@ -9,3 +9,4 @@ _git2_*
 /benchmark/*.json
 
 *Manifest.toml
+/perf/reports/

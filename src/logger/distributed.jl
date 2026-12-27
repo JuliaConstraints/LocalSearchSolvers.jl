@@ -1,7 +1,5 @@
 # Distributed logging support for Phase 4 implementation
 
-using Distributed
-
 """
     ProgressUpdate
 
@@ -18,6 +16,9 @@ struct ProgressUpdate
     best_objective::Union{Float64, Nothing}
     timestamp::Float64
 end
+
+const MAIN_SOLVERS = Set{Any}()
+const MAIN_SOLVERS_LOCK = ReentrantLock()
 
 """
     sync_progress!(main_tracker::AbstractProgressTracker, remote_tracker::AbstractProgressTracker)
@@ -73,8 +74,9 @@ function collect_remote_trackers(main_solver)
     for (worker_id, remote_solver_future) in main_solver.remotes
         try
             # Get remote tracker state
-            remote_tracker_state = remotecall_fetch(
-                s -> begin
+            remote_tracker_state = _remote_call_fetch(
+                handle -> begin
+                    s = fetch(handle)
                     if !isnothing(s.progress_tracker)
                         (
                             s.progress_tracker.mode,
@@ -96,7 +98,7 @@ function collect_remote_trackers(main_solver)
                     end
                 end,
                 worker_id,
-                fetch(remote_solver_future)
+                remote_solver_future
             )
 
             # Skip if no tracker
@@ -207,7 +209,7 @@ function send_progress_update(solver, main_worker_id::Int)
 
     # Create progress update
     update = ProgressUpdate(
-        myid(),
+        _current_worker_id(),
         solver.progress_tracker.solver_id,
         solver.progress_tracker.current_iteration,
         solver.progress_tracker.current_error,
@@ -220,15 +222,18 @@ function send_progress_update(solver, main_worker_id::Int)
 
     # Send update to main solver
     try
-        remote_do(
+        _remote_do(
             (update) -> begin
                 # Find the main solver
-                for s in Main.MAIN_SOLVERS
-                    if s isa MainSolver
+                solvers = lock(LocalSearchSolvers.MAIN_SOLVERS_LOCK) do
+                    collect(LocalSearchSolvers.MAIN_SOLVERS)
+                end
+                for s in solvers
+                    if s isa LocalSearchSolvers.MainSolver
                         # Apply the update
                         if !isnothing(s.progress_tracker)
                             # Create a temporary tracker with the update info
-                            temp_tracker = ProgressTracker(
+                            temp_tracker = LocalSearchSolvers.ProgressTracker(
                                 solver_id = update.solver_id,
                                 mode = s.progress_tracker.mode
                             )
@@ -240,14 +245,15 @@ function send_progress_update(solver, main_worker_id::Int)
                             temp_tracker.best_objective = update.best_objective
 
                             # Sync the update
-                            sync_progress!(s.progress_tracker, temp_tracker)
+                            LocalSearchSolvers.sync_progress!(
+                                s.progress_tracker, temp_tracker)
 
                             # Log the update if in full mode
                             if s.logger.config.log_mode == :full
-                                log_remote_message(
+                                LocalSearchSolvers.log_remote_message(
                                     s.logger,
                                     update.worker_id,
-                                    INFO,
+                                    LocalSearchSolvers.INFO,
                                     "Progress update from $(update.solver_id): iteration=$(update.iteration), error=$(update.error)"
                                 )
                             end
@@ -272,12 +278,7 @@ end
 Initialize distributed logging system.
 """
 function initialize_distributed_logging()
-    # Create a global registry for main solvers if it doesn't exist
-    if !isdefined(Main, :MAIN_SOLVERS)
-        @eval Main begin
-            const MAIN_SOLVERS = Set{Any}()
-        end
-    end
+    return MAIN_SOLVERS
 end
 
 """
@@ -290,7 +291,10 @@ function register_main_solver(solver)
     initialize_distributed_logging()
 
     # Add solver to registry
-    push!(Main.MAIN_SOLVERS, solver)
+    lock(MAIN_SOLVERS_LOCK) do
+        push!(MAIN_SOLVERS, solver)
+    end
+    return solver
 end
 
 """
@@ -300,9 +304,10 @@ Unregister a main solver from distributed logging.
 """
 function unregister_main_solver(solver)
     # Remove solver from registry if it exists
-    if isdefined(Main, :MAIN_SOLVERS)
-        delete!(Main.MAIN_SOLVERS, solver)
+    lock(MAIN_SOLVERS_LOCK) do
+        delete!(MAIN_SOLVERS, solver)
     end
+    return solver
 end
 
 # Export distributed logging functions
